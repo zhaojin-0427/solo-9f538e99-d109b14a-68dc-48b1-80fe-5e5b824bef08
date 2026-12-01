@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>四综四踏板织机配绳</title>
+  <style>
+    :root {
+      --ink: #2b2118;
+      --paper: #f7f2e8;
+      --line: #c9bda8;
+      --accent: #8a5a2b;
+      --accent-soft: #e9dcc6;
+      --green: #2e7d32;
+      --red: #c62828;
+      --blue: #1565c0;
+      --grey: #efe8db;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 24px;
+      font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--ink); background: var(--paper); line-height: 1.5;
+    }
+    h1 { font-size: 22px; margin: 0 0 4px; }
+    .sub { color: #6d5f4d; font-size: 13px; margin-bottom: 20px; }
+    section {
+      background: #fffdf7; border: 1px solid var(--line); border-radius: 10px;
+      padding: 16px 18px; margin-bottom: 18px;
+    }
+    h2 { font-size: 16px; margin: 0 0 12px; color: var(--accent); }
+    table.grid { border-collapse: collapse; }
+    table.grid th, table.grid td { padding: 4px 8px; text-align: center; font-size: 13px; }
+    table.grid td input { width: 22px; height: 22px; accent-color: var(--accent); }
+    .picks-head { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+    button {
+      border: 1px solid var(--accent); background: var(--accent-soft); color: var(--ink);
+      border-radius: 6px; padding: 6px 14px; font-size: 13px; cursor: pointer;
+    }
+    button:hover { background: #ddc9a8; }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+    button.primary:hover { background: #74491f; }
+    button.small { padding: 2px 8px; font-size: 12px; }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    table.picks { border-collapse: collapse; width: 100%; font-size: 13px; }
+    table.picks th, table.picks td { border: 1px solid var(--line); padding: 6px 8px; text-align: center; }
+    table.picks th { background: var(--grey); }
+    table.picks td label { margin: 0 3px; white-space: nowrap; }
+    table.picks input[type=checkbox] { accent-color: var(--accent); }
+    .spec-badge {
+      display: inline-block; background: var(--blue); color: #fff; border-radius: 10px;
+      padding: 1px 8px; font-size: 12px;
+    }
+    .banner { padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; font-size: 14px; display: none; }
+    .banner.ok { display: block; background: #e6f4ea; border: 1px solid var(--green); color: var(--green); }
+    .banner.err { display: block; background: #fdecea; border: 1px solid var(--red); color: var(--red); }
+    .result-table { border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+    .result-table th, .result-table td { border: 1px solid var(--line); padding: 5px 10px; text-align: center; }
+    .result-table th { background: var(--grey); }
+    .cell-new { background: #d7ecd9; font-weight: 700; color: var(--green); }
+    .cell-removed { background: #f6d9d6; color: var(--red); text-decoration: line-through; }
+    .cell-keep-on { background: var(--accent-soft); }
+    .legend { font-size: 12px; color: #6d5f4d; margin-top: 8px; display: flex; gap: 16px; flex-wrap: wrap; }
+    .legend span { display: inline-flex; align-items: center; gap: 4px; }
+    .swatch { width: 14px; height: 14px; border: 1px solid var(--line); border-radius: 3px; display: inline-block; }
+    .muted { color: #8a7c68; font-size: 12px; }
+    .cost { font-size: 15px; font-weight: 700; }
+    .cost .added { color: var(--green); }
+    .cost .removed { color: var(--red); }
+  </style>
+</head>
+<body>
+  <h1>四综四踏板织机 · 配绳计算器</h1>
+  <div class="sub">录入现有挂绳与每梭要抬起的综框，求加绳＋拆绳总数最少的新挂法。每梭最多踩两块踏板，踩下踏板所连综框的并集须恰好等于本梭所需综框。</div>
+
+  <div id="banner" class="banner"></div>
+
+  <section>
+    <h2>① 现有挂绳（行＝综框，列＝踏板；勾选＝有绳相连）</h2>
+    <table class="grid">
+      <tr><th></th>{% for t in range(treadles) %}<th>踏板 {{ t + 1 }}</th>{% endfor %}</tr>
+      {% for s in range(shafts) %}
+      <tr><th>综框 {{ s + 1 }}</th>
+        {% for t in range(treadles) %}
+        <td><input type="checkbox" id="tie-{{ s }}-{{ t }}"></td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </table>
+  </section>
+
+  <section>
+    <h2>② 梭口安排（最多 {{ max_picks }} 梭，每梭选 1..3 个综框）</h2>
+    <div class="picks-head">
+      <button id="add-pick" class="small">＋ 加一梭</button>
+      <button id="del-pick" class="small">－ 删末梭</button>
+      <span id="pick-count" class="muted"></span>
+    </div>
+    <table class="picks">
+      <thead>
+        <tr>
+          <th>梭</th><th>要抬起的综框</th><th>指定踩法（可选，最多 {{ max_treadles }} 块踏板）</th><th>状态</th><th></th>
+        </tr>
+      </thead>
+      <tbody id="picks-body"></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>③ 求最优挂法</h2>
+    <button id="solve" class="primary">计算最少改动挂法</button>
+    <button id="clear-specs">清除全部指定</button>
+  </section>
+
+  <section id="result-section" style="display:none">
+    <h2>④ 计算结果</h2>
+    <div id="result-body"></div>
+  </section>
+
+<script>
+const SHAFTS = {{ shafts }};
+const TREADLES = {{ treadles }};
+const MAX_PICKS = {{ max_picks }};
+const MAX_TREADLES = {{ max_treadles }};
+
+// 前端状态。accepted 是最后一次被后端接受的方案，新指定被拒时原样保留。
+let state = {
+  picks: [],          // [{shafts:Set<int 1基>, spec:Array<int 1基 踏板>|null}]
+  accepted: null,     // 后端返回的 result
+};
+// 请求序号：只接受最后一次发出的请求的响应，避免慢响应覆盖新状态
+let requestSeq = 0;
+
+const $ = (id) => document.getElementById(id);
+
+function showBanner(kind, text) {
+  const el = $("banner");
+  el.className = "banner " + kind;
+  el.textContent = text;
+}
+function clearBanner() {
+  const el = $("banner");
+  el.className = "banner";
+  el.textContent = "";
+}
+
+function addPick() {
+  if (state.picks.length >= MAX_PICKS) return;
+  state.picks.push({ shafts: new Set([1]), spec: null });
+  renderPicks();
+}
+function delPick() {
+  if (!state.picks.length) return;
+  state.picks.pop();
+  // 已接受方案与当前梭数不再对应，一并作废
+  state.accepted = null;
+  renderResult();
+  renderPicks();
+}
+
+function renderPicks() {
+  const body = $("picks-body");
+  body.innerHTML = "";
+  state.picks.forEach((pick, i) => {
+    const tr = document.createElement("tr");
+
+    const tdNo = document.createElement("td");
+    tdNo.textContent = "第 " + (i + 1) + " 梭";
+    tr.appendChild(tdNo);
+
+    const tdShafts = document.createElement("td");
+    for (let s = 1; s <= SHAFTS; s++) {
+      const lab = document.createElement("label");
+      const cb = document.createElement("input");
+      cb.type = "checkbox"; cb.checked = pick.shafts.has(s);
+      cb.addEventListener("change", () => {
+        if (cb.checked) pick.shafts.add(s); else pick.shafts.delete(s);
+        invalidateAccepted();
+      });
+      lab.appendChild(cb);
+      lab.appendChild(document.createTextNode("框" + s));
+      tdShafts.appendChild(lab);
+    }
+    tr.appendChild(tdShafts);
+
+    const tdSpec = document.createElement("td");
+    for (let t = 1; t <= TREADLES; t++) {
+      const lab = document.createElement("label");
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.dataset.treadle = t;
+      cb.checked = !!pick.spec && pick.spec.includes(t);
+      cb.addEventListener("change", () => {
+        const checked = [...tdSpec.querySelectorAll("input")].filter(x => x.checked);
+        if (checked.length > MAX_TREADLES) { cb.checked = false; return; }
+      });
+      lab.appendChild(cb);
+      lab.appendChild(document.createTextNode("板" + t));
+      tdSpec.appendChild(lab);
+    }
+    tr.appendChild(tdSpec);
+
+    const tdStatus = document.createElement("td");
+    if (pick.spec) {
+      const b = document.createElement("span");
+      b.className = "spec-badge";
+      b.textContent = "已指定：板" + pick.spec.join("＋板");
+      tdStatus.appendChild(b);
+    } else {
+      tdStatus.innerHTML = '<span class="muted">自动</span>';
+    }
+    tr.appendChild(tdStatus);
+
+    const tdBtn = document.createElement("td");
+    const btn = document.createElement("button");
+    btn.className = "small";
+    btn.textContent = pick.spec ? "更新指定" : "应用指定";
+    btn.addEventListener("click", () => applySpec(i, tdSpec, btn));
+    tdBtn.appendChild(btn);
+    if (pick.spec) {
+      const drop = document.createElement("button");
+      drop.className = "small";
+      drop.textContent = "取消指定";
+      drop.addEventListener("click", () => {
+        pick.spec = null;
+        renderPicks();
+        clearBanner();
+        runSolve(true);
+      });
+      tdBtn.appendChild(drop);
+    }
+    tr.appendChild(tdBtn);
+
+    body.appendChild(tr);
+  });
+  $("pick-count").textContent = "当前 " + state.picks.length + " / " + MAX_PICKS + " 梭";
+  $("add-pick").disabled = state.picks.length >= MAX_PICKS;
+  $("del-pick").disabled = state.picks.length === 0;
+}
+
+function invalidateAccepted() {
+  // 综框需求或挂绳被改动后，旧方案不再对应当前输入；同时让在途响应作废
+  requestSeq++;
+  state.accepted = null;
+  renderResult();
+}
+
+function readTieup() {
+  const m = [];
+  for (let s = 0; s < SHAFTS; s++) {
+    const row = [];
+    for (let t = 0; t < TREADLES; t++) row.push($("tie-" + s + "-" + t).checked ? 1 : 0);
+    m.push(row);
+  }
+  return m;
+}
+
+function collectSpecs() {
+  const specs = [];
+  state.picks.forEach((p, i) => { if (p.spec) specs.push({ pick: i + 1, treadles: [...p.spec] }); });
+  return specs;
+}
+
+function buildPayload() {
+  return {
+    tieup: readTieup(),
+    picks: state.picks.map(p => [...p.shafts].sort((a, b) => a - b)),
+    specs: collectSpecs(),
+  };
+}
+
+// 点击“应用指定”：仅把当前行勾的踏板作为新指定，连同全部现有指定一起送解。
+// 无解则拒绝，回滚该行勾选，原挂法/踩法/已接受指定不变。
+async function applySpec(index, tdSpec, btn) {
+  clearBanner();
+  requestSeq++;  // 任何在途响应即刻作废
+  const picked = [...tdSpec.querySelectorAll("input:checked")].map(cb => Number(cb.dataset.treadle));
+  if (!picked.length) {
+    showBanner("err", "第 " + (index + 1) + " 梭：指定踩法至少要踩一块踏板。");
+    return;
+  }
+  const oldSpec = state.picks[index].spec ? [...state.picks[index].spec] : null;
+  state.picks[index].spec = picked;
+
+  // 先做本地输入校验
+  const bad = state.picks.find(p => p.shafts.size < 1 || p.shafts.size > SHAFTS - 1);
+  if (bad) {
+    state.picks[index].spec = oldSpec;
+    showBanner("err", "每梭必须选 1..3 个综框，请先修正梭口。");
+    renderPicks();
+    return;
+  }
+
+  const token = requestSeq;  // 函数开头已递增，复用本次令牌
+  const resp = await postSolve(buildPayload(), token);
+  if (isStale(resp)) return;  // 更新的请求已发出，本次结果作废
+  if (resp.kind === "rejected") {
+    state.picks[index].spec = oldSpec;  // 拒绝新指定，恢复原状
+    renderPicks();
+    showBanner("err", "指定被拒绝（无解）：" + resp.message + " 原挂法、踩法和已接受指定保持不变。");
+    return;
+  }
+  if (resp.kind === "error") {
+    state.picks[index].spec = oldSpec;
+    renderPicks();
+    showBanner("err", "输入有误：" + resp.message);
+    return;
+  }
+  state.accepted = resp.result;
+  renderPicks();
+  renderResult();
+  showBanner("ok", "第 " + (index + 1) + " 梭指定已接受：踩板" + picked.join("、") + "。");
+}
+
+async function runSolve(silent) {
+  clearBanner();
+  if (!state.picks.length) {
+    if (!silent) showBanner("err", "请至少录入一梭。");
+    return;
+  }
+  const bad = state.picks.find(p => p.shafts.size < 1 || p.shafts.size > SHAFTS - 1);
+  if (bad) { showBanner("err", "每梭必须选 1..3 个互不相同的综框。"); return; }
+
+  const token = ++requestSeq;
+  const resp = await postSolve(buildPayload(), token);
+  if (isStale(resp)) return;  // 更新的请求已发出，本次结果作废
+  if (resp.kind === "rejected") {
+    state.accepted = null;
+    renderResult();
+    showBanner("err", "无解：" + resp.message);
+    return;
+  }
+  if (resp.kind === "error") {
+    showBanner("err", "输入有误：" + resp.message);
+    return;
+  }
+  state.accepted = resp.result;
+  renderResult();
+  if (!silent) showBanner("ok", "已求得改动最少的挂法。");
+}
+
+async function postSolve(payload, token) {
+  let http;
+  try {
+    http = await fetch("/api/solve", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch (e) {
+    return { kind: "error", message: "无法连接服务：" + e, token };
+  }
+  let data;
+  try { data = await http.json(); } catch { return { kind: "error", message: "服务返回异常", token }; }
+  if (!http.ok || !data.ok) return { kind: "error", message: (data.errors || ["请求被拒绝"]).join("；"), token };
+  if (!data.result.feasible) return { kind: "rejected", message: data.result.reason, token };
+  return { kind: "ok", result: data.result, token };
+}
+
+// 过期响应（已有更新的请求发出）一律忽略，防止慢响应覆盖界面状态
+function isStale(resp) {
+  return resp.token !== requestSeq;
+}
+
+function renderResult() {
+  const section = $("result-section");
+  const r = state.accepted;
+  if (!r || r.treadling.length !== state.picks.length) {
+    section.style.display = "none";
+    return;
+  }
+  section.style.display = "";
+
+  const oldTie = readTieup();
+  let html = "";
+  html += '<p class="cost">总改动 <span class="added">加绳 ' + r.added +
+          ' 根</span> ＋ <span class="removed">拆绳 ' + r.removed +
+          ' 根</span> ＝ ' + r.cost + ' 根</p>';
+
+  html += '<table class="result-table"><tr><th></th>';
+  for (let t = 0; t < TREADLES; t++) html += "<th>踏板 " + (t + 1) + "</th>";
+  html += "</tr>";
+  for (let s = 0; s < SHAFTS; s++) {
+    html += "<tr><th>综框 " + (s + 1) + "</th>";
+    for (let t = 0; t < TREADLES; t++) {
+      const was = oldTie[s][t], now = r.tieup[s][t];
+      let cls = "", mark = "·";
+      if (was && now) { cls = "cell-keep-on"; mark = "绳"; }
+      else if (!was && now) { cls = "cell-new"; mark = "加"; }
+      else if (was && !now) { cls = "cell-removed"; mark = "拆"; }
+      html += '<td class="' + cls + '">' + mark + "</td>";
+    }
+    html += "</tr>";
+  }
+  html += "</table>";
+  html += '<div class="legend"><span><i class="swatch cell-new"></i>新加绳</span>' +
+          '<span><i class="swatch cell-removed"></i>拆掉的旧绳</span>' +
+          '<span><i class="swatch cell-keep-on"></i>保留的绳</span></div>';
+
+  html += '<h3 style="font-size:14px;margin:16px 0 6px">每梭踩法</h3>';
+  html += '<table class="result-table"><tr><th>梭</th><th>需抬综框</th><th>踩踏板</th><th>实际抬起</th></tr>';
+  r.treadling.forEach((combo, i) => {
+    const raised = combo.flatMap(t => {
+      const shafts = [];
+      for (let s = 0; s < SHAFTS; s++) if (r.tieup[s][t - 1]) shafts.push(s + 1);
+      return shafts;
+    }).filter((v, idx, arr) => arr.indexOf(v) === idx).sort((a, b) => a - b);
+    const isSpec = !!state.picks[i] && state.picks[i].spec;
+    html += "<tr><td>" + (i + 1) + (isSpec ? ' <span class="spec-badge">指定</span>' : "") + "</td>" +
+            "<td>框" + [...state.picks[i].shafts].sort((a, b) => a - b).join("、框") + "</td>" +
+            "<td>板" + combo.join("＋板") + (combo.length > 1 ? "（两板合踩）" : "") + "</td>" +
+            "<td>框" + raised.join("、框") + "</td></tr>";
+  });
+  html += "</table>";
+  $("result-body").innerHTML = html;
+}
+
+$("add-pick").addEventListener("click", addPick);
+$("del-pick").addEventListener("click", delPick);
+$("solve").addEventListener("click", () => runSolve(false));
+$("clear-specs").addEventListener("click", () => {
+  state.picks.forEach(p => { p.spec = null; });
+  renderPicks();
+  clearBanner();
+  runSolve(true);
+});
+document.querySelectorAll('input[id^="tie-"]').forEach(cb =>
+  cb.addEventListener("change", invalidateAccepted));
+
+// 初始给两梭示例，便于上手
+addPick();
+addPick();
+state.picks[1].shafts.add(2);
+renderPicks();
+</script>
+</body>
+</html>
