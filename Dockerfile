@@ -12,5 +12,6 @@ COPY app ./app
 
 EXPOSE 8000
 
-# 两个 worker 足够本应用；求解为 CPU 短任务，gthread 兼顾并发请求
+# 两个 worker 足够本应用；求解为纯 CPU 任务。常驻提速数据每个 worker
+# 约 0.25 MiB。单请求已降到亚毫秒级，gthread 仅为兼容并发请求。
 CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "2", "--threads", "4", "app:create_app()"]

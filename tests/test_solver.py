@@ -7,8 +7,16 @@ from app.solver import (
     TREADLE_COMBOS,
     int_to_matrix,
     matrix_to_int,
-    solve,
+    resident_bytes,
+    solve as _solve,
 )
+from app import solver as solver_mod
+
+
+def solve(*args, **kwargs):
+    """每个用例都从空缓存开始，顺带覆盖「常驻数据”冷启动路径。"""
+    solver_mod._COVERAGE_CACHE.clear()
+    return _solve(*args, **kwargs)
 
 
 def zero_tieup():
@@ -115,48 +123,150 @@ class TestSolve(unittest.TestCase):
         res = solve(zero_tieup(), picks)
         self.assertFalse(res["feasible"])
 
-    def test_deterministic_and_minimal(self):
-        # 对随机输入，与独立的参考穷举实现交叉验证：可行性、最小代价、
-        # 同代价下的最小编码挂法都必须一致。
+    def test_equivalent_to_reference_bruteforce(self):
+        # 对随机（同时带指定与不带指定）的输入，与独立的参考穷举实现交叉
+        # 验证：可行性、最小代价、同代价下的最小编码挂法、每梭踩法都必须
+        # 与参考逐字段一致。参考实现只用组合踩法表，不依赖位图实现。
         import random
 
-        rng = random.Random(42)
-        for _ in range(20):
+        rng = random.Random(2026)
+        for _ in range(30):
             current = [[rng.randrange(2) for _ in range(4)] for _ in range(4)]
-            n = rng.randrange(1, 9)
+            n = rng.randrange(1, 17)
             picks = []
             for _ in range(n):
                 k = rng.randrange(1, 4)
                 picks.append(sorted(rng.sample(range(1, 5), k)))
 
-            # 参考：独立全量扫描 65536 种挂法
-            cur_code = matrix_to_int(current)
-            masks = [sum(1 << (s - 1) for s in p) for p in picks]
-            ref_best = None
-            for code in range(N_TIEUPS):
-                raised = [0] * 4
-                for s in range(4):
-                    for t in range(4):
-                        if code & (1 << (s * 4 + t)):
-                            raised[t] |= 1 << s
-                ok = all(
-                    any(_union(raised, combo) == m for combo in TREADLE_COMBOS)
-                    for m in masks
-                )
-                if not ok:
-                    continue
-                cost = (code ^ cur_code).bit_count()
-                key = (cost, code)
-                if ref_best is None or key < ref_best[0]:
-                    ref_best = (key, code)
+            specs = None
+            if rng.random() < 0.7:
+                specs = []
+                for pick_no in rng.sample(range(1, n + 1), rng.randrange(1, min(6, n) + 1)):
+                    treadles = [rng.randrange(1, 5)]
+                    second = rng.randrange(1, 5)
+                    if second != treadles[0]:
+                        treadles.append(second)
+                    specs.append({"pick": pick_no, "treadles": treadles})
 
-            res = solve(current, picks)
-            if ref_best is None:
+            ref = self._reference_solve(current, picks, specs)
+            res = solve(current, picks, specs)
+            if ref is None:
                 self.assertFalse(res["feasible"])
                 continue
             self.assertTrue(res["feasible"])
-            self.assertEqual(res["cost"], ref_best[0][0])
-            self.assertEqual(res["tieup_code"], ref_best[1])
+            self.assertEqual(res["cost"], ref["cost"])
+            self.assertEqual(res["tieup_code"], ref["tieup_code"])
+            self.assertEqual(res["tieup"], ref["tieup"])
+            self.assertEqual(res["treadling"], ref["treadling"])
+            self.assertEqual(res["added"], ref["added"])
+            self.assertEqual(res["removed"], ref["removed"])
+
+    def _reference_solve(self, current, picks, specs):
+        """独立参考实现：对 65536 种挂法逐个按 10 种踩法检查。"""
+        cur_code = matrix_to_int(current)
+        masks = [sum(1 << (s - 1) for s in p) for p in picks]
+        spec_map = {}
+        if specs:
+            for item in specs:
+                spec_map[item["pick"] - 1] = sum(1 << (t - 1) for t in item["treadles"])
+
+        best = None  # ((cost, code), bestributes...)
+        best_key = None
+        for code in range(N_TIEUPS):
+            raised = [0] * 4
+            for s in range(4):
+                for t in range(4):
+                    if code & (1 << (s * 4 + t)):
+                        raised[t] |= 1 << s
+            treadling = []
+            ok = True
+            for i, mask in enumerate(masks):
+                chosen = None
+                if i in spec_map:
+                    combo = spec_map[i]
+                    if _union(raised, combo) == mask:
+                        chosen = combo
+                else:
+                    for combo in TREADLE_COMBOS:
+                        if _union(raised, combo) == mask:
+                            chosen = combo
+                            break
+                if chosen is None:
+                    ok = False
+                    break
+                treadling.append([t + 1 for t in range(4) if chosen & (1 << t)])
+            if not ok:
+                continue
+            key = ((code ^ cur_code).bit_count(), code)
+            if best_key is None or key < best_key:
+                best_key = key
+                best = {
+                    "cost": key[0],
+                    "tieup_code": code,
+                    "tieup": int_to_matrix(code),
+                    "treadling": treadling,
+                    "added": (code & ~cur_code).bit_count(),
+                    "removed": (cur_code & ~code).bit_count(),
+                }
+        return best
+
+    def test_covering_pairs_need_two_treadles(self):
+        # 现有挂绳把四框各挂一块踏板；要求每梭抬相邻两框。只踩单板必须
+        # 拆掉一些绳，最省的是保留 4 根、两板合踩，代价 0。
+        current = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+        picks = [[1, 2], [2, 3], [3, 4], [1, 4]] * 4
+        res = solve(current, picks, [])
+        self.assertTrue(res["feasible"])
+        self.assertEqual(res["cost"], 0)
+        self.assertTrue(all(len(combo) == 2 for combo in res["treadling"]))
+
+    def test_same_shafts_on_two_picks_keep_own_specs(self):
+        # 两梭要求同一组综框，但各自指定不同踏板：两个指定都必须满足，
+        # 不能因为“抬框相同”就合并。
+        current = zero_tieup()
+        res = solve(
+            current,
+            [[1, 2], [1, 2]],
+            [
+                {"pick": 1, "treadles": [1, 2]},
+                {"pick": 2, "treadles": [3, 4]},
+            ],
+        )
+        self.assertTrue(res["feasible"])
+        self.assertEqual(res["treadling"], [[1, 2], [3, 4]])
+        # 两块板上各挂框 1、框 2 的两根绳，共 4 根
+        self.assertEqual(res["cost"], 4)
+
+    def test_spec_on_pick_with_identical_neighbour_is_mandatory(self):
+        # 第 1 梭自由、第 2 梭指定板 3；两梭要抬同样的框。自动踩法对第 1
+        # 梭取序最靠前的组合，第 2 梭必须用指定，二者互不影响。
+        current = zero_tieup()
+        res = solve(current, [[1, 2], [1, 2]], [{"pick": 2, "treadles": [3]}])
+        self.assertTrue(res["feasible"])
+        self.assertEqual(res["treadling"][1], [3])
+        self.assertEqual(res["treadling"][0], [3])  # 最省挂法让板 3 抬两框
+
+    def test_sparse_feasible_set_enumerates_bits(self):
+        # 可行挂法很少时（6 种三框梭口取交集，只剩几十种），会走「逐位
+        # 枚举可行挂法」分支；结果仍须与参考穷举一致。
+        picks = [[1, 2, 3], [1, 3, 4], [2, 3, 4]] * 5 + [[1, 2, 4]]
+        res = solve(zero_tieup(), picks, [])
+        ref = self._reference_solve(zero_tieup(), picks, None)
+        self.assertTrue(res["feasible"])
+        self.assertEqual(res["tieup_code"], ref["tieup_code"])
+        self.assertEqual(res["cost"], ref["cost"])
+        self.assertEqual(len(res["treadling"]), 16)
+        feasible = solver_mod._ALL_TIEUPS
+        for mask in (0b0111, 0b1101, 0b1110, 0b1011):
+            feasible &= solver_mod._coverage_plane(mask)
+        self.assertLessEqual(feasible.bit_count(), solver_mod._SPARSE_SCAN_LIMIT)
+
+    def test_resident_data_under_2mib(self):
+        # 常驻提速数据（位平面 + 可行位图缓存）不超过 2 MiB
+        for mask in range(1, 16):
+            solve(zero_tieup(), [[s + 1 for s in range(4) if mask & (1 << s)]])
+        self.assertLessEqual(resident_bytes(), 2 * 1024 * 1024)
+        self.assertGreater(resident_bytes(), 0)
 
     def test_full_workflow_sixteen_picks(self):
         # 16 梭上限可正常求解
